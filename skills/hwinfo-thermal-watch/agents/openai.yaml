@@ -1,4 +1,4 @@
 interface:
-  display_name: "HWiNFO Thermal Watch"
+  display_name: "ThermoPilot — HWiNFO"
   short_description: "Mesurer la chauffe et décider des pauses de calcul"
   default_prompt: "Utilise $hwinfo-thermal-watch pour mesurer la chauffe pendant mon calcul."

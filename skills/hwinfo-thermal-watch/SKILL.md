@@ -1,13 +1,13 @@
 ---
 name: hwinfo-thermal-watch
-description: Mesurer et surveiller la chauffe Windows avec HWiNFO64 portable, analyser un CSV de capteurs, corréler throttling CPU, GPU et SSD pendant rendu, encodage, IA ou calcul long et recommander des pauses.
+description: ThermoPilot. Mesurer et surveiller la chauffe Windows avec HWiNFO64 portable, analyser un CSV de capteurs, corréler throttling CPU, GPU et SSD pendant rendu, encodage HDR10+, IA ou calcul long et recommander des pauses.
 ---
 
-# Mesurer un calcul
+# ThermoPilot — Mesurer un calcul
 
 Exécuter depuis le répertoire du skill avec PowerShell et Python 3.10+. Un CSV existant suffit pour une analyse rétrospective.
 
-1. Identifier la charge, ses étapes, la machine, le profil secteur, le refroidissement, les autres tâches et les limites constructeur. Conserver les protections matérielles. Les seuils ci-dessous sont un exemple empirique pour un portable, à requalifier par machine. Ne pas lancer de stress ni changer les réglages système.
+1. Dans un fork, vérifier à nouveau les processus actifs, le chemin du CSV et sa fraîcheur. Éviter tout lancement en double. Pour un essai HDR10+, distinguer mesure, injection, remux et décodage de contrôle. Identifier la charge, ses étapes, la machine, le profil secteur, le refroidissement, les autres tâches et les limites constructeur. Conserver les protections matérielles. Les seuils ci-dessous sont un exemple empirique pour un portable, à requalifier par machine. Ne pas lancer de stress ni changer les réglages système.
 2. Vérifier la copie avec `./scripts/portable.ps1`. Utiliser HWI_HOME ou -Folder pour un autre répertoire. Si absente, indiquer le chemin et la [source officielle](https://www.hwinfo.com/download/). Ne pas installer ni remplacer automatiquement. Si nécessaire ouvrir avec -Launch en session interactive, laisser l’utilisateur valider UAC. Vérifier la version de toute instance existante.
 3. Dans Sensors-only, lancer la journalisation vers un nouveau CSV local à environ 2 s. Garder les capteurs CPU package, throttling et critique par cœur et package, température GPU, température et deux alarmes SMART par disque. Vérifier dans la fenêtre les unités et correspondances des indices affichés (base zéro). FR/EN, °C, Oui/Non ou Yes/No, dates jour-mois-année ou ISO, heures locales 24 h. Refuser les dates ambiguës américaines. Si le schéma diffère, arrêter et qualifier la correspondance. Aucun numéro de colonne fixe.
 4. Capturer cinq minutes de référence au repos puis un lot représentatif, la production, les vérifications, la copie réseau et le retour au repos. Horodater séparément chaque phase, pause, reprise, débit et nombre de tâches concurrentes. Garder les journaux privés.

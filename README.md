@@ -1,4 +1,4 @@
-# HWiNFO Thermal Watch
+# ThermoPilot — HWiNFO pour Codex
 
 Skill Codex pour mesurer la chauffe pendant un calcul Windows et décider quand faire une pause. Analyse locale avec Python 3.10+ standard. Aucune commande de suspension ni transmission réseau.
 
