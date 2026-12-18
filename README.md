@@ -1,0 +1,11 @@
+# HWiNFO Thermal Watch
+
+Skill Codex pour mesurer la chauffe pendant un calcul Windows et décider quand faire une pause. Analyse locale avec Python 3.10+ standard. Aucune commande de suspension ni transmission réseau.
+
+Copier le dossier [hwinfo-thermal-watch](skills/hwinfo-thermal-watch/SKILL.md) de skills dans le répertoire skills de Codex, puis ouvrir une nouvelle session. Exemple de demande « Utilise $hwinfo-thermal-watch pour comparer la chauffe des deux encodages et compter les limitations CPU. »
+
+Utiliser [HWiNFO Portable](https://www.hwinfo.com/download/) selon sa licence. L’exécutable propriétaire reste externe. Le lanceur vérifie la version x64 8.61-6145 et son empreinte locale avant lancement. Définir HWI_HOME pour changer le répertoire par défaut C:\Exe-dll-tools\HWI. Une autre révision nécessite une nouvelle qualification du binaire et du schéma CSV. L’analyse peut fonctionner indépendamment du lanceur.
+
+Le CSV permet de rejouer une panne de sonde ou une interruption de journalisation sans solliciter le matériel. [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) demanderait de qualifier une autre source de capteurs. Le lecteur dédié conserve le format natif et la distinction entre alarme, limitation et repos préventif. Les seuils expérimentaux sont issus de rendus sur portable. Une chauffe prolongée a aussi été observée pendant la vérification réseau. Surveiller jusqu’à la fin des transferts.
+
+Tests depuis la racine avec python -B -m unittest -v. Valider ensuite sur un court CSV de la machine cible, puis simuler une interruption du journal avant tout essai supervisé. Le mode direct exige des mesures GPU positives et des alarmes SMART disponibles, même au repos.
