@@ -1,9 +1,9 @@
 ---
-name: hwinfo-thermal-watch
-description: ThermoPilot. Mesurer et surveiller la chauffe Windows avec HWiNFO64 portable, analyser un CSV de capteurs, corréler throttling CPU, GPU et SSD pendant rendu, encodage HDR10+, IA ou calcul long et recommander des pauses.
+name: chillcompute
+description: ChillCompute. Mesurer et surveiller la chauffe Windows avec HWiNFO64 portable, analyser un CSV de capteurs, corréler throttling CPU, GPU et SSD pendant rendu, encodage HDR10+, IA ou calcul long et recommander des pauses.
 ---
 
-# ThermoPilot — Mesurer un calcul
+# ChillCompute — Mesurer un calcul
 
 Exécuter depuis le répertoire du skill avec PowerShell et Python 3.10+. Un CSV existant suffit pour une analyse rétrospective.
 

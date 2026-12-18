@@ -1,7 +1,7 @@
 import sys
 import unittest
 from pathlib import Path
-sys.path.insert(0,str(Path(__file__).parent/'skills/hwinfo-thermal-watch/scripts'))
+sys.path.insert(0,str(Path(__file__).parent/'skills/chillcompute/scripts'))
 from watch import Gate, sample, schema
 
 
@@ -68,7 +68,7 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder)/'sensors.csv'
             path.write_text('Date,Time,CPU Package [°C],Thermal Throttling [Yes/No],Critical Temperature [Yes/No],GPU Temperature [°C],Drive Temperature [°C],Drive Failure [Yes/No],Drive Warning [Yes/No]\n',encoding='utf8')
-            script = Path(__file__).parent/'skills/hwinfo-thermal-watch/scripts/watch.py'
+            script = Path(__file__).parent/'skills/chillcompute/scripts/watch.py'
             with subprocess.Popen([sys.executable,str(script),str(path),'--live'],stdout=subprocess.PIPE,text=True) as proc:
                 try:
                     time.sleep(1)

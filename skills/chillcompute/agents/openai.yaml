@@ -1,0 +1,4 @@
+interface:
+  display_name: "ChillCompute — HWiNFO"
+  short_description: "Mesurer la chauffe et décider des pauses de calcul"
+  default_prompt: "Utilise $chillcompute pour mesurer la chauffe pendant mon calcul."
