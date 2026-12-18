@@ -47,7 +47,16 @@ class Tests(unittest.TestCase):
              'Critical Temperature [Yes/No]','GPU Temperature [°C]','Drive Temperature [°C]',
              'Drive Failure [Yes/No]','Drive Warning [Yes/No]']
         r = ['18.12.2026','1:2:3.456','72,3','No','Yes','0','42','No','No']
-        self.assertRaises(ValueError,sample,r,schema(h))
+        g = Gate()
+        self.assertIn('peak',g.update(sample(r,schema(h))))
+        r[4] = 'No'
+        s = sample(r,schema(h))
+        self.assertIn('GPU unavailable',g.update(s))
+        self.assertIn('cooling',g.update(point(s[0]+31)))
+        self.assertIn("clock or gap",g.update(point(s[0]+298)))
+        self.assertEqual([g.update(point(s[0]+t)) for t in (300,302,304)],
+                         ['HOLD confirmation','HOLD confirmation','GO'])
+        r[4] = 'Yes'
         self.assertTrue(sample(r,schema(h),False)[5])
         self.assertRaises(ValueError,schema,h[:-1])
 

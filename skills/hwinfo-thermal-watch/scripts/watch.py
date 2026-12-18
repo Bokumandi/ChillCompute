@@ -44,7 +44,7 @@ def sample(row, groups, live=True):
                                  '%Y-%m-%d %H:%M:%S' + ('.%f' if '.' in clock else '')).timestamp()
     def temperature(i):
         v = float(row[i].replace(',', '.'))
-        if not live and i in groups["gpu"] and v == 0:
+        if i in groups["gpu"] and v == 0:
             return 0
         if not 0 < v < 130:
             raise ValueError(f'unavailable temperature {i}')
@@ -56,7 +56,10 @@ def sample(row, groups, live=True):
         return v in ('oui', 'yes', '1')
     data = {k: [(temperature if k in ('cpu','gpu','disks') else flag)(i) for i in indices]
             for k, indices in groups.items()}
-    return (stamp, max(data['cpu']), max(data['gpu']), max(data['disks']),
+    gpu = max(data['gpu'])
+    if live and not all(data['gpu']):
+        gpu = 0
+    return (stamp, max(data['cpu']), gpu, max(data['disks']),
             any(data['throttle']), any(data['critical']), any(data['alarms']))
 
 
@@ -84,6 +87,8 @@ class Gate:
         self.last = t
         if critical or alarm or g >= 82 or d >= 72 or c >= 94:
             return self.hold('peak or alarm', t+300)
+        if not g:
+            return self.hold('GPU unavailable', t+30)
         if t < self.until:
             return 'HOLD cooling'
         if self.start is None:
@@ -115,9 +120,10 @@ class Gate:
         return 'GO'
 
 
-def run(path, live=False, encoding='utf-8-sig', adaptive=False):
+def run(path, live=False, encoding='utf-8-sig', adaptive=False, start=None, end=None):
     gate = Gate(adaptive)
     rows = []
+    sensors = {}
     with open(path, 'rb') as f:
         header = f.readline().decode(encoding)
         sep = ';' if header.count(';') > header.count(',') else ','
@@ -153,13 +159,18 @@ def run(path, live=False, encoding='utf-8-sig', adaptive=False):
             if live:
                 state = gate.update(s) if -2 <= time.time()-s[0] <= 9 else gate.hold('stale')
                 print(state, gate.limit, *s, flush=True)
-            else:
+            elif (start is None or s[0] >= start) and (end is None or s[0] < end):
                 rows.append(s)
+                for i in groups["cpu"] + groups["disks"]:
+                    sensors.setdefault(i, []).append(float(r[i].replace(",", ".")))
     if not rows:
         raise ValueError('empty log')
     gaps = [b[0]-a[0] for a,b in zip(rows, rows[1:])]
     result = dict(samples=len(rows), gaps_over_9s=sum(x > 9 for x in gaps),
                   non_monotonic=sum(x <= 0 for x in gaps), max_gap=max(gaps, default=0))
+    result['first'] = dt.datetime.fromtimestamp(rows[0][0]).isoformat()
+    result['last'] = dt.datetime.fromtimestamp(rows[-1][0]).isoformat()
+    result['throttle_pct'] = round(100*mean(x[4] for x in rows), 3)
     for i,k in enumerate(('cpu','gpu','hottest_disk'), 1):
         values = sorted(x[i] for x in rows if x[i])
         result[k+"_missing"] = len(rows)-len(values)
@@ -168,6 +179,7 @@ def run(path, live=False, encoding='utf-8-sig', adaptive=False):
         result[k] = dict(mean=round(mean(values),2), peak=max(values), p95=values[(95*len(values)-1)//100])
     for i,k in enumerate(('throttle','critical','disk_alarm'), 4):
         result[k] = sum(x[i] for x in rows)
+    result["by_column"] = {i: dict(mean=round(mean(v), 3), peak=max(v)) for i,v in sensors.items()}
     print(json.dumps(result))
     return result
 
@@ -177,9 +189,14 @@ if __name__ == '__main__':
     p.add_argument('path')
     p.add_argument('--live', action='store_true')
     p.add_argument('--adaptive', action='store_true')
+    p.add_argument('--start', type=dt.datetime.fromisoformat)
+    p.add_argument('--end', type=dt.datetime.fromisoformat)
     p.add_argument('--encoding', default='utf-8-sig')
     a = p.parse_args()
+    if a.live and (a.start or a.end):
+        p.error('Time filters require offline analysis')
     try:
-        run(a.path, a.live, a.encoding, a.adaptive)
+        run(a.path, a.live, a.encoding, a.adaptive,
+            a.start and a.start.timestamp(), a.end and a.end.timestamp())
     except (OSError, ValueError, csv.Error, IndexError, OverflowError) as exc:
         raise SystemExit(f'HOLD {exc}')
