@@ -3,6 +3,9 @@ import argparse
 import csv
 import datetime as dt
 import json
+import os
+from pathlib import Path
+from contextlib import contextmanager
 import re
 import time
 import unicodedata
@@ -24,12 +27,16 @@ def schema(header):
         raise ValueError('CPU package missing')
     throttle = find('thermal throttling|limitation thermique|etranglement thermique', '[yes/no]')
     critical = find('temperature critique|critical temperature', '[yes/no]')
-    gpu = find('^(temperature gpu|gpu temperature) ', '[°c]')
-    disks = find('^(temperature du disque|drive temperature) ', '[°c]')
+    gpu = find(r'^(temperature gpu|gpu temperature) \[°c\]$', '[°c]')
+    disks = find(r'^(temperature du disque|drive temperature) \[°c\]$', '[°c]')
     alarms = find('defaillance du disque|avertissement de disque|drive failure|drive warning', '[yes/no]')
     groups = dict(cpu=cpu, throttle=throttle, critical=critical, gpu=gpu, disks=disks, alarms=alarms)
-    if not all(groups.values()) or len(alarms) < 2 * len(disks):
+    if not all(groups.values()) or len(alarms) != 2 * len(disks):
         raise ValueError(f'Incomplete sensor map {groups}')
+    for i, stop in zip(disks, disks[1:] + [len(names)]):
+        labels = [names[j] for j in alarms if i < j < stop]
+        if len(labels) != 2 or sum(bool(re.search('failure|defaillance', n)) for n in labels) != 1:
+            raise ValueError('Check SMART failure and warning for each drive')
     return groups
 
 
@@ -57,7 +64,7 @@ def sample(row, groups, live=True):
     data = {k: [(temperature if k in ('cpu','gpu','disks') else flag)(i) for i in indices]
             for k, indices in groups.items()}
     gpu = max(data['gpu'])
-    if live and not all(data['gpu']):
+    if live and gpu < 82 and not all(data['gpu']):
         gpu = 0
     return (stamp, max(data['cpu']), gpu, max(data['disks']),
             any(data['throttle']), any(data['critical']), any(data['alarms']))
@@ -67,11 +74,16 @@ class Gate:
     def __init__(self, adaptive=False):
         self.adaptive = adaptive
         self.limit = 900
+        self.elapsed = 0
         self.last = self.start = None
         self.until = self.clear = 0
         self.window = deque(maxlen=2000)
 
     def hold(self, reason, until=0):
+        if self.start is not None and self.last is not None:
+            self.elapsed += max(0, self.last-self.start)
+        if reason in ('scheduled', 'peak or alarm', 'pressure', 'sustained heat'):
+            self.elapsed = 0
         if reason != "scheduled":
             self.limit = 900
         self.until = max(self.until, until)
@@ -105,7 +117,7 @@ class Gate:
         if len(long) == 150 and t-self.start >= 300 and (
                 mean(x[1] for x in long) >= 82 or mean(x[4] for x in long) >= .35):
             return self.hold('pressure', t+300)
-        if self.limit and t-self.start >= self.limit:
+        if self.limit and self.elapsed+t-self.start >= self.limit:
             if self.adaptive:
                 r = list(self.window)
                 stable = (len(r) >= int(self.limit*.46) and mean(x[1] for x in r) < 78
@@ -120,12 +132,131 @@ class Gate:
         return 'GO'
 
 
-def run(path, live=False, encoding='utf-8-sig', adaptive=False, start=None, end=None):
+@contextmanager
+def checkpoint():
+    # One thermal budget per user across log rotations. Never write into sensor logs.
+    root = Path(os.getenv('LOCALAPPDATA') or Path.home()) / 'ChillCompute'
+    root.mkdir(parents=True, exist_ok=True)
+    with (root/'reader.lock').open('a+b') as lock:
+        lock.seek(0)
+        if os.name == 'nt':
+            import msvcrt
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield root/'rest.json'
+
+
+def follow(path, f, decode, gate, store, acknowledge=False):
+    original = os.fstat(f.fileno())
+    wall, mono = time.time(), time.monotonic()
+    alarm = reviewed = 0
+    if store.exists():
+        state = json.loads(store.read_text(encoding='ascii'))
+        gate.until, gate.elapsed = state['until'], state['elapsed']
+        alarm, reviewed = state['alarm'], state['reviewed']
+        if wall < state['saved']-2:
+            raise ValueError('system clock moved backwards')
+    if acknowledge and alarm:
+        reviewed = max(reviewed, alarm)
+        alarm = 0
+
+    def save(now):
+        work = gate.elapsed
+        if gate.start is not None:
+            work += max(0, gate.last-gate.start)
+        tmp = store.with_suffix('.tmp')
+        tmp.write_text(json.dumps(dict(until=gate.until, elapsed=work, alarm=alarm,
+                                       reviewed=reviewed, saved=now), allow_nan=False), encoding='ascii')
+        tmp.replace(store)
+
+    def hazards(s):
+        nonlocal alarm
+        t,c,g,d,_,critical,smart = s
+        if critical or smart:
+            if t > reviewed:
+                alarm = max(alarm, t)
+        if critical or smart or c >= 94 or g >= 82 or d >= 72:
+            gate.until = max(gate.until, t+300)
+        elif not g:
+            gate.until = max(gate.until, t+30)
+
+    # Existing rows may veto a start but never count towards confirmation.
+    print('HOLD waiting for new samples', flush=True)
+    boundary = original.st_size
+    previous = None
+    while f.tell() < boundary:
+        pos = f.tell()
+        line = f.readline(boundary-pos)
+        if not line.endswith(b'\n'):
+            f.seek(pos)
+            break
+        s = decode(line)
+        if s[0] > wall+2:
+            raise ValueError('future history')
+        prior = (alarm, gate.until)
+        hazards(s)
+        if prior != (alarm, gate.until) and (alarm or gate.until > wall):
+            save(wall)
+        previous = s[0]
+    save(wall)
+    if alarm:
+        raise ValueError('critical or SMART alarm requires review')
+    if gate.until > wall:
+        print('HOLD prior rest', gate.until, flush=True)
+    fresh = received = None
+    high_water = boundary
+    while True:
+        stat = os.stat(path)
+        if not os.path.samestat(original, stat) or stat.st_size < high_water:
+            raise ValueError('log replaced or truncated')
+        high_water = stat.st_size
+        now, tick = time.time(), time.monotonic()
+        if abs((now-wall)-(tick-mono)) > 2:
+            raise ValueError('clock changed')
+        pos = f.tell()
+        line = f.readline()
+        if not line.endswith(b'\n'):
+            f.seek(pos)
+            if fresh is None or tick-received > 9 or not -2 <= now-fresh <= 9:
+                print(gate.hold('no fresh data'), flush=True)
+            time.sleep(1)
+            continue
+        s = decode(line)
+        t = s[0]
+        if t > now+2:
+            raise ValueError('future sample')
+        hazards(s)
+        if alarm:
+            save(now)
+            raise ValueError('critical or SMART alarm requires review')
+        if previous is not None and t <= previous:
+            save(now)
+            raise ValueError('clock regression or duplicate')
+        previous = t
+        if pos < boundary or now-t > 9:
+            state = gate.hold('stale or partial at start')
+        else:
+            if received is not None and tick-received > 9:
+                gate.hold('no fresh data')
+            fresh, received = t, tick
+            state = gate.update(s)
+        save(now)
+        # Drain buffered data before announcing readiness.
+        if state.startswith('GO') and f.tell() < os.fstat(f.fileno()).st_size:
+            continue
+        print(state, gate.limit, *s, flush=True)
+
+
+def run(path, live=False, encoding='utf-8-sig', adaptive=False, start=None, end=None, acknowledge=False):
     gate = Gate(adaptive)
     rows = []
     sensors = {}
     with open(path, 'rb') as f:
         header = f.readline().decode(encoding)
+        if live and not header.endswith('\n'):
+            raise ValueError('incomplete header')
         sep = ';' if header.count(';') > header.count(',') else ','
         def parse(line):
             return next(csv.reader([line], delimiter=sep, strict=True))
@@ -133,33 +264,25 @@ def run(path, live=False, encoding='utf-8-sig', adaptive=False, start=None, end=
         groups = schema(h)
         print(json.dumps(groups), flush=True)
         if live:
-            f.seek(0, 2)
-            print('HOLD waiting for new samples', flush=True)
-        while True:
-            pos = f.tell()
-            raw = f.readline()
-            if live and not raw.endswith(b'\n'):
-                f.seek(pos)
-                if gate.last is None or not -2 <= time.time()-gate.last <= 9:
-                    print(gate.hold('no fresh data'), flush=True)
-                time.sleep(1)
-                continue
-            if not raw:
-                break
+            def decode(raw):
+                row = parse(raw.decode(encoding))
+                if row == h:
+                    raise ValueError('logging stopped')
+                if len(row) != len(h):
+                    raise ValueError('column count changed')
+                return sample(row, groups)
+            with checkpoint() as store:
+                return follow(path, f, decode, gate, store, acknowledge)
+        for raw in f:
             r = parse(raw.decode(encoding))
             if r == h:
-                if live:
-                    raise ValueError('logging stopped')
                 continue
             if not live and r[:2] == ['', '']:
                 continue
             if len(r) != len(h):
                 raise ValueError('column count changed')
             s = sample(r, groups, live)
-            if live:
-                state = gate.update(s) if -2 <= time.time()-s[0] <= 9 else gate.hold('stale')
-                print(state, gate.limit, *s, flush=True)
-            elif (start is None or s[0] >= start) and (end is None or s[0] < end):
+            if (start is None or s[0] >= start) and (end is None or s[0] < end):
                 rows.append(s)
                 for i in groups["cpu"] + groups["disks"]:
                     sensors.setdefault(i, []).append(float(r[i].replace(",", ".")))
@@ -188,6 +311,7 @@ if __name__ == '__main__':
     p = argparse.ArgumentParser()
     p.add_argument('path')
     p.add_argument('--live', action='store_true')
+    p.add_argument('--acknowledge-alarm', action='store_true')
     p.add_argument('--adaptive', action='store_true')
     p.add_argument('--start', type=dt.datetime.fromisoformat)
     p.add_argument('--end', type=dt.datetime.fromisoformat)
@@ -197,6 +321,6 @@ if __name__ == '__main__':
         p.error('Time filters require offline analysis')
     try:
         run(a.path, a.live, a.encoding, a.adaptive,
-            a.start and a.start.timestamp(), a.end and a.end.timestamp())
+            a.start and a.start.timestamp(), a.end and a.end.timestamp(), a.acknowledge_alarm)
     except (OSError, ValueError, csv.Error, IndexError, OverflowError) as exc:
         raise SystemExit(f'HOLD {exc}')

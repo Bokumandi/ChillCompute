@@ -9,3 +9,7 @@ Utiliser [HWiNFO Portable](https://www.hwinfo.com/download/) selon sa licence. L
 Le CSV permet de rejouer une panne de sonde ou une interruption de journalisation sans solliciter le matériel. [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) demanderait de qualifier une autre source de capteurs. Le lecteur dédié conserve le format natif et la distinction entre alarme, limitation et repos préventif. Les seuils expérimentaux sont issus de rendus sur portable. Une chauffe prolongée a aussi été observée pendant la vérification réseau. Surveiller jusqu’à la fin des transferts.
 
 Tests depuis la racine avec python -B -m unittest -v. Valider ensuite sur un court CSV de la machine cible, puis simuler une interruption du journal avant tout essai supervisé. Le mode direct exige des mesures GPU positives et des alarmes SMART disponibles, même au repos.
+
+### Qualification du démarrage guidé
+
+Voir [le parcours guidé](skills/chillcompute/SKILL.md) pour lancer la réception avec -LogPath. La validation sur fichier alimenté en simulation couvre le lecteur et le lanceur. La saisie dans une fenêtre élevée, la journalisation automatique Pro et le mode adaptatif sous charge réelle restent à qualifier. Une suspension effective relève du contrôleur de la tâche. Toute modification du lecteur exige de vérifier à nouveau ses consommateurs et son empreinte avant emploi.

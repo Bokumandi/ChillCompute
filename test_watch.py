@@ -69,7 +69,9 @@ class Tests(unittest.TestCase):
             path = Path(folder)/'sensors.csv'
             path.write_text('Date,Time,CPU Package [°C],Thermal Throttling [Yes/No],Critical Temperature [Yes/No],GPU Temperature [°C],Drive Temperature [°C],Drive Failure [Yes/No],Drive Warning [Yes/No]\n',encoding='utf8')
             script = Path(__file__).parent/'skills/chillcompute/scripts/watch.py'
-            with subprocess.Popen([sys.executable,str(script),str(path),'--live'],stdout=subprocess.PIPE,text=True) as proc:
+            import os
+            with subprocess.Popen([sys.executable,str(script),str(path),'--live'],stdout=subprocess.PIPE,text=True,
+                                  env=dict(os.environ, LOCALAPPDATA=folder)) as proc:
                 try:
                     time.sleep(1)
                     with path.open('a') as f:
