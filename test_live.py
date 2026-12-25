@@ -61,6 +61,20 @@ class Live(unittest.TestCase):
                 watch.run(self.path, live=True, adaptive=True, acknowledge=ack)
         return output.getvalue()
 
+    def test_shared_live_peak_and_smart_latch(self):
+        def feed(i):
+            if i % 2 == 0:
+                self.append(self.row(cpu=95 if i == 2 else 65))
+        with patch.object(watch,'Gate',return_value=watch.Gate(coordinated=True)):
+            output = self.simulate(36,feed)
+            self.assertIn('HOLD CPU peak',output)
+            self.assertEqual(output.count('GO '),1)
+        with patch.object(watch,'Gate',return_value=watch.Gate(coordinated=True)):
+            with self.assertRaisesRegex(ValueError,'SMART'):
+                self.simulate(2,lambda i:self.append(self.row().replace(',40,No,No',',40,Yes,No')))
+            with self.assertRaisesRegex(ValueError,'SMART'):
+                self.simulate(2)
+
     def test_eof_and_silence(self):
         def feed(i):
             if i <= 910 and i % 2 == 0:

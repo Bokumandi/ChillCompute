@@ -13,3 +13,25 @@ Tests depuis la racine avec python -B -m unittest -v. Valider ensuite sur un cou
 ### Qualification du démarrage guidé
 
 Voir [le parcours guidé](skills/chillcompute/SKILL.md) pour lancer la réception avec -LogPath. La validation sur fichier alimenté en simulation couvre le lecteur et le lanceur. La saisie dans une fenêtre élevée, la journalisation automatique Pro et le mode adaptatif sous charge réelle restent à qualifier. Une suspension effective relève du contrôleur de la tâche. Toute modification du lecteur exige de vérifier à nouveau ses consommateurs et son empreinte avant emploi.
+
+### Coordinateur Windows 1.1.0 · qualification locale du 23 décembre 2026
+
+Sur MX550, la lecture [NVML](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html) et le [contexte primaire CUDA](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__PRIMARY__CTX.html) maintenu sans activité ont laissé la carte retourner en D3 avant admission. Le premier essai a donc refusé le calcul. Les [événements CUDA](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__EVENT.html) horodatés pendant la qualification ont maintenu les mesures sans lancer de noyau. Voir les limites et la commande dans le skill. Ne pas généraliser à une autre carte sans nouvel essai.
+
+
+### Coordination 1.2.0 · rejeu du 24 décembre 2026
+
+Le [skill](skills/chillcompute/SKILL.md) détaille les exceptions légères, le compteur monotone sous verrou et les conditions de reprise. Le compteur séparé du moniteur couvre aussi les unités plus courtes que la cadence HWiNFO. Un enregistrement en cours après incident nécessite une vérification humaine. La surveillance reste coopérative, sans arrêt forcé. Le mode autonome reste inchangé.
+
+## Reprise du coordinateur
+
+Copier le skill complet, icônes incluses. Faire les essais dans une session de test
+isolée, sans modifier la surveillance de production. Vérifier le lecteur et les chemins
+de démarrage avant activation. Le dossier local donné à monitor --folder peut aussi
+être fourni au tableau de bord par CHILLCOMPUTE_LOGS (chemin absolu du même dossier
+de confiance, dans le processus du tableau de bord). Sans cette variable, le tableau
+démarre sans historique et suit les nouvelles mesures partagées. Aucun journal, état
+du compte, raccourci ou logiciel tiers n’est distribué.
+
+Lancer python -B -m unittest discover -v dans le clone de test. Le rejeu historique
+replay.py dépend de journaux privés non inclus. Ne pas lancer un second moniteur.

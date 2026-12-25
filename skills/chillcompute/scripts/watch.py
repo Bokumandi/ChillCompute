@@ -71,16 +71,20 @@ def sample(row, groups, live=True):
 
 
 class Gate:
-    def __init__(self, adaptive=False):
+    def __init__(self, adaptive=False, *, coordinated=False):
         self.adaptive = adaptive
+        self.coordinated = coordinated
+        self.peak = None
+        self.recovery = None
         self.limit = 900
         self.elapsed = 0
         self.last = self.start = None
         self.until = self.clear = 0
         self.window = deque(maxlen=2000)
+        self.gpu_ready = 0
 
     def hold(self, reason, until=0):
-        if self.start is not None and self.last is not None:
+        if not self.coordinated and self.start is not None and self.last is not None:
             self.elapsed += max(0, self.last-self.start)
         if reason in ('scheduled', 'peak or alarm', 'pressure', 'sustained heat'):
             self.elapsed = 0
@@ -90,34 +94,59 @@ class Gate:
         self.start = self.last = None
         self.clear = 0
         self.window.clear()
+        self.gpu_ready = 0
         return 'HOLD ' + reason
 
     def update(self, s):
         t,c,g,d,w,critical,alarm = s
+        # None is reserved for an independently confirmed sleeping adapter.
+        if g is None and self.adaptive:
+            return self.hold('GPU asleep in adaptive mode')
+        hot_gpu = g is not None and g >= 82
         if self.last is not None and not 0 < t-self.last <= 9:
-            return self.hold('clock or gap', t+300 if critical or alarm or g >= 82 or d >= 72 or c >= 94 else 0)
+            return self.hold('clock or gap', t+300 if critical or alarm or hot_gpu or d >= 72 or c >= 94 else 0)
         self.last = t
-        if critical or alarm or g >= 82 or d >= 72 or c >= 94:
+        if self.coordinated and c >= 94:
+            repeated = self.peak is not None and t-self.peak <= 60
+            self.peak = t
+            self.recovery = None
+            prior = list(self.window)[-29:] + [s]
+            hot_run = len(prior) >= 28 and mean(x[1] for x in prior) >= 88
+            if (not repeated and not hot_run and c < 97 and not (critical or alarm or hot_gpu or d >= 72)
+                    and g != 0 and t >= self.until):
+                self.recovery = []
+                return self.hold('CPU peak', t+30)
+        if critical or alarm or hot_gpu or d >= 72 or c >= 94:
             return self.hold('peak or alarm', t+300)
-        if not g:
+        if self.recovery is not None and 0 < t-self.peak <= 30:
+            self.recovery.append(s)
+            if len(self.recovery) >= 5 and (mean(x[1] for x in self.recovery) >= 88 or
+                                           mean(x[4] for x in self.recovery) >= .35):
+                self.recovery = None
+                return self.hold('sustained heat', t+300)
+        if g == 0:
             return self.hold('GPU unavailable', t+30)
         if t < self.until:
             return 'HOLD cooling'
+        if g is None:
+            self.gpu_ready = 0
+        elif self.gpu_ready < 3:
+            self.gpu_ready = self.gpu_ready+1 if not w and c < 86 and g < 76 and d < 64 else 0
         if self.start is None:
-            self.clear = self.clear+1 if not w and c < 86 and g < 76 and d < 64 else 0
+            self.clear = self.clear+1 if not w and c < 86 and (g is None or g < 76) and d < 64 else 0
             if self.clear < 3:
                 return 'HOLD confirmation'
             self.start = t
         self.window.append(s)
         recent = list(self.window)[-30:]
         if len(recent) >= 28 and (mean(x[1] for x in recent) >= 88 or
-                                  min(x[2] for x in recent) >= 76 or min(x[3] for x in recent) >= 66):
+                                  all(x[2] is not None and x[2] >= 76 for x in recent) or min(x[3] for x in recent) >= 66):
             return self.hold('sustained heat', t+300)
         long = list(self.window)[-150:]
         if len(long) == 150 and t-self.start >= 300 and (
                 mean(x[1] for x in long) >= 82 or mean(x[4] for x in long) >= .35):
             return self.hold('pressure', t+300)
-        if self.limit and self.elapsed+t-self.start >= self.limit:
+        if not self.coordinated and self.limit and self.elapsed+t-self.start >= self.limit:
             if self.adaptive:
                 r = list(self.window)
                 stable = (len(r) >= int(self.limit*.46) and mean(x[1] for x in r) < 78
@@ -129,6 +158,8 @@ class Gate:
                 if not self.limit:
                     return "GO continuous"
             return self.hold('scheduled', t+180)
+        if g is not None and self.gpu_ready < 3:
+            return 'HOLD GPU wake confirmation'
         return 'GO'
 
 
@@ -148,7 +179,7 @@ def checkpoint():
         yield root/'rest.json'
 
 
-def follow(path, f, decode, gate, store, acknowledge=False):
+def follow(path, f, decode, gate, store, acknowledge=False, *, report=None, check_source=None):
     original = os.fstat(f.fileno())
     wall, mono = time.time(), time.monotonic()
     alarm = reviewed = 0
@@ -164,7 +195,7 @@ def follow(path, f, decode, gate, store, acknowledge=False):
 
     def save(now):
         work = gate.elapsed
-        if gate.start is not None:
+        if gate.start is not None and not gate.coordinated:
             work += max(0, gate.last-gate.start)
         tmp = store.with_suffix('.tmp')
         tmp.write_text(json.dumps(dict(until=gate.until, elapsed=work, alarm=alarm,
@@ -177,9 +208,9 @@ def follow(path, f, decode, gate, store, acknowledge=False):
         if critical or smart:
             if t > reviewed:
                 alarm = max(alarm, t)
-        if critical or smart or c >= 94 or g >= 82 or d >= 72:
+        if critical or smart or c >= 94 or (g is not None and g >= 82) or d >= 72:
             gate.until = max(gate.until, t+300)
-        elif not g:
+        elif g == 0:
             gate.until = max(gate.until, t+30)
 
     # Existing rows may veto a start but never count towards confirmation.
@@ -208,6 +239,8 @@ def follow(path, f, decode, gate, store, acknowledge=False):
     fresh = received = None
     high_water = boundary
     while True:
+        if check_source:
+            check_source()
         stat = os.stat(path)
         if not os.path.samestat(original, stat) or stat.st_size < high_water:
             raise ValueError('log replaced or truncated')
@@ -220,14 +253,19 @@ def follow(path, f, decode, gate, store, acknowledge=False):
         if not line.endswith(b'\n'):
             f.seek(pos)
             if fresh is None or tick-received > 9 or not -2 <= now-fresh <= 9:
-                print(gate.hold('no fresh data'), flush=True)
+                state = gate.hold('no fresh data')
+                if report:
+                    report(state, None, gate.until)
+                print(state, flush=True)
             time.sleep(1)
             continue
         s = decode(line)
         t = s[0]
         if t > now+2:
             raise ValueError('future sample')
-        hazards(s)
+        if (not gate.coordinated or pos < boundary or now-t > 9 or s[5] or s[6]
+                or (previous is not None and t <= previous)):
+            hazards(s)
         if alarm:
             save(now)
             raise ValueError('critical or SMART alarm requires review')
@@ -246,6 +284,8 @@ def follow(path, f, decode, gate, store, acknowledge=False):
         # Drain buffered data before announcing readiness.
         if state.startswith('GO') and f.tell() < os.fstat(f.fileno()).st_size:
             continue
+        if report:
+            report(state, s, gate.until)
         print(state, gate.limit, *s, flush=True)
 
 
